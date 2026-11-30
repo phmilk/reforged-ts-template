@@ -1,7 +1,8 @@
 // The board caller, `.github/workflows/board.yml`: on the Template's issue and
 // pull-request events it calls the library's reusable board-dispatch, so the
 // Claim board reconciles within a minute (the library's ADR 0017); and the
-// App's key, which it and the claim caller pass to the library by name. The
+// App's key, which it and the claim caller pass to the library by name; and
+// the claim caller's run on a Ticket's edit, which re-runs its check. The
 // Template has no YAML parser, so the test reads the file's text. Template
 // maintenance, deleted with the callers (see AGENTS.md).
 import { describe, expect, it } from "vitest";
@@ -137,6 +138,24 @@ describe("the board caller", () => {
 
 describe("the claim caller", () => {
   const workflow = readRepoFile(".github/workflows/claim.yml");
+
+  it("runs again on a Ticket's edit, as the library's claim caller does", () => {
+    // claim-check.yml reads a Ticket's criteria in its body, and on its edit
+    // runs the check again on each open pull request that closes it (its job
+    // rerun); it skips the edit of any issue not labelled ticket. The other
+    // copy of this list: the library's .github/workflows/claim.yml.
+    expect(triggers(workflow)).toEqual(["pull_request_target", "issues"]);
+    expect(eventList(workflow, "issues", "types")).toEqual([
+      "assigned",
+      "unassigned",
+      "edited",
+    ]);
+    const header = workflow.slice(0, workflow.indexOf("\nname: claim\n"));
+    expect(header.replace(/\n# ?/g, " ")).toContain("every edit of a Ticket");
+    // The job rerun holds actions: write, which a called job may hold only
+    // when its caller grants it.
+    expect(workflow).toMatch(/^ {6}actions: write$/m);
+  });
 
   it("passes the library's claim-check the App's key by name, and no other secret", () => {
     // claim-check.yml passes it on to board-dispatch.yml, after an assignment
