@@ -88,7 +88,12 @@ import { fileURLToPath } from "node:url";
  * @typedef {{ verdict: "pass" } | { verdict: "block", reason: string, output: object }} Verdict
  */
 
-/** The implements: each ends with /ship-branch (ADR 0026). */
+/**
+ * The implements: each ends with /ship-branch (ADR 0026). Neither /ship-spec
+ * nor /ship-issues is one (#1108): each issue's implementer, a Subagent,
+ * ends with /ship-branch in its own worktree, while the main conversation
+ * that runs them stays on the default branch with nothing of its own to ship.
+ */
 const IMPLEMENTS = ["implement", "implement-spec"];
 
 /**
