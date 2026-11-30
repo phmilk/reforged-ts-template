@@ -1,6 +1,7 @@
 # The claim check of this repository: on every pull request, drafts
-# included, when it opens, reopens, is pushed or is edited, and on every
-# assignment and unassignment of an issue, it runs the library's reusable
+# included, when it opens, reopens, is pushed or is edited, on every
+# assignment and unassignment of an issue, and on every edit of a Ticket
+# (its criteria, the library's #1084), it runs the library's reusable
 # claim-check.yml, which holds the logic, the texts and the reasons for its
 # run shape. The check reports as `claim / check`, a required check of the
 # ruleset on main (set by hand with gh api, documented in the library's
@@ -18,7 +19,10 @@ on:
     # filter: a pull request to another branch closes nothing and passes.
     types: [opened, reopened, synchronize, edited]
   issues:
-    types: [assigned, unassigned]
+    # edited: a Ticket's body holds its criteria, which the check reads, and
+    # the called job rerun runs the check again on each open pull request
+    # that closes it; the called jobs skip an edit of any other issue.
+    types: [assigned, unassigned, edited]
 
 permissions:
   contents: read
@@ -29,13 +33,14 @@ jobs:
     if: github.repository == 'phmilk/reforged-ts-template'
     # The called jobs can only lower these: the checkout, the assignment and
     # the comment on the issue, the comment on the pull request (the check),
-    # and the board after an assignment. Here that is the board-dispatch
-    # job, which calls the library's board-dispatch.yml (contents: read; the
-    # dispatch uses the App's token, minted in this repository's environment
-    # `board`). The dispatch job, which holds actions: write for board.yml,
-    # runs in the library only, but a called workflow may not declare a
-    # permission its caller does not grant: without actions: write here, the
-    # run fails at startup.
+    # the board after an assignment, and the re-run of the check after a
+    # Ticket's edit. The board is the board-dispatch job here, which calls
+    # the library's board-dispatch.yml (contents: read; the dispatch uses the
+    # App's token, minted in this repository's environment `board`); the
+    # dispatch job, which holds actions: write for board.yml, runs in the
+    # library only. The re-run is the job rerun, which holds actions: write
+    # here too. A called workflow may not declare a permission its caller
+    # does not grant: without actions: write here, the run fails at startup.
     permissions:
       contents: read
       issues: write
