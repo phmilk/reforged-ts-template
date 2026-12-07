@@ -1,12 +1,18 @@
 // @ts-check
 // The skill-target check of ADR 0025 (#743), registered in
 // .claude/settings.json on two events: a typed /implement, /implement-spec,
-// /ship-spec, /split-spec, /grill-with-docs or /write-spec
+// /ship-spec, /ship-issues, /split-spec, /grill-with-docs or /write-spec
 // (UserPromptSubmit), and a call of the Skill tool with one of them
 // (PreToolUse), so that a skill another skill invokes
 // is held to the same rule as one a human typed. The Upstream skills cannot
 // carry the rule in their steps (ADR 0022), and the claim check stops a
 // merge, not the work before it.
+//
+// /ship-spec and /ship-issues run from a clone of the library only, where
+// their commands live: in a clone without release/src/, the Template's
+// checkout among them, both stop at once, typed or called through the
+// Skill tool, before any read and so offline, naming the library's clone
+// to run them from (#1101).
 //
 // It reads the first issue of the skill's arguments (734, #734,
 // owner/repo#734 or an issue URL) and stops the skill, saying what to run
@@ -14,7 +20,10 @@
 //
 // - /implement names an open issue with an open blocker: the blockers, and
 //   the Tickets its Spec offers now, read with spec:frontier's own query and
-//   rules;
+//   rules; for an issue outside a Spec, pnpm issues:takeable, run in a
+//   clone of the library for the issues takeable now, and /ship-issues
+//   from that clone, the same sentence in the Template, the command never
+//   imported;
 // - /implement, /implement-spec or /ship-spec names an open Spec with no
 //   sub-issue: /split-spec first;
 // - /split-spec names a Spec with Tickets and a Coverage table: nothing to
@@ -31,6 +40,9 @@
 // next-step one alone:
 // next-step prints the next steps at every hand-over of the main flow. The
 // first two name no issue to check, so they read nothing from GitHub.
+// /ship-spec and /ship-issues get no line: each ends on its own report, and
+// /ship-issues, which takes its issues from pnpm issues:takeable, reads no
+// issue here either.
 //
 // A typed Replaced skill (/to-spec, /to-tickets), or a call of the Skill tool
 // with one, is stopped too, with the variant to run instead (ADR 0027): the
@@ -42,9 +54,9 @@
 // no issue and lets the skill run with its line; when `gh` or the network
 // fails it lets the skill run with a one-line warning and its line, since
 // the claim check still holds the rule on the pull request. requestOf,
-// issueRefOf, verdict, replacedVerdict and passOutput are pure; the rest
-// reads GitHub through `gh` and the branches through `git`, and prints the
-// event's output. It always exits 0.
+// issueRefOf, verdict, libraryOnlyVerdict, replacedVerdict and passOutput
+// are pure; the rest reads GitHub through `gh` and the branches through
+// `git`, and prints the event's output. It always exits 0.
 //
 // Dependency-free: it runs on the Node that runs the session, before any
 // `pnpm install`. Both repositories run it (.claude/shared.json, ADR 0024).
@@ -60,7 +72,7 @@ import { fileURLToPath, pathToFileURL, URL } from "node:url";
 import { replacedSkills } from "./replaced-skills.mjs";
 
 /**
- * @typedef {"implement" | "implement-spec" | "ship-spec" | "split-spec" | "grill-with-docs" | "write-spec"} Skill
+ * @typedef {"implement" | "implement-spec" | "ship-spec" | "ship-issues" | "split-spec" | "grill-with-docs" | "write-spec"} Skill
  */
 
 /**
@@ -108,6 +120,7 @@ const SKILLS = [
   "implement",
   "implement-spec",
   "ship-spec",
+  "ship-issues",
   "split-spec",
   "grill-with-docs",
   "write-spec",
@@ -145,6 +158,18 @@ const HAND_OVERS = ["grill-with-docs", "write-spec", "split-spec"];
  * @type {readonly Skill[]}
  */
 const WORKING = ["implement", "implement-spec", "ship-spec"];
+
+/**
+ * The skills that run from a clone of the library only, each with the
+ * commands it runs that live in the library's release package, release/src/
+ * (#1101).
+ *
+ * @type {Readonly<Partial<Record<Skill, readonly string[]>>>}
+ */
+const LIBRARY_COMMANDS = {
+  "ship-spec": ["pnpm spec:frontier", "pnpm spec:check"],
+  "ship-issues": ["pnpm issues:takeable"],
+};
 
 const SOURCE = "ADR 0025, .claude/hooks/skill-target.mjs";
 
@@ -281,14 +306,21 @@ function block(event, reason) {
 
 /**
  * What to run instead of implementing a blocked issue: a takeable Ticket of
- * its Spec, the command that lists them, or its blockers first.
+ * its Spec, the command that lists them, or its blockers first; outside a
+ * Spec, pnpm issues:takeable and /ship-issues from a clone of the library,
+ * or its blockers first.
  *
  * @param {IssueRef | null} spec
  * @param {readonly string[] | null} takeable
  * @param {string | null} home
  */
 function insteadOfBlocked(spec, takeable, home) {
-  if (spec === null) return "Deliver the blockers first.";
+  // An issue outside a Spec: the command that lists the issues takeable
+  // now lives in the library, so the sentence is the same in the Template,
+  // and the check never imports it.
+  if (spec === null) {
+    return "Run pnpm issues:takeable in a clone of the library for the issues takeable now, and /ship-issues from that clone to ship them one after another, or deliver the blockers first.";
+  }
   if (takeable === null) {
     return `Run pnpm spec:frontier ${String(spec.number)}${repositoryArg(spec, home)} in a clone of the library for the Tickets to take instead, or deliver the blockers first.`;
   }
@@ -330,9 +362,10 @@ export function verdict(request, issue, takeable, home) {
     const blockers = andList(
       issue.openBlockers.map((ref) => refName(ref, home)),
     );
+    const work = issue.spec === null ? "an issue" : "a Ticket";
     return block(
       request.event,
-      `${name} is blocked by ${blockers}, still open: a Ticket is implemented once its blockers are closed (${SOURCE}). ${insteadOfBlocked(issue.spec, takeable, home)}`,
+      `${name} is blocked by ${blockers}, still open: ${work} is implemented once its blockers are closed (${SOURCE}). ${insteadOfBlocked(issue.spec, takeable, home)}`,
     );
   }
   if (WORKING.includes(skill) && issue.isSpec && issue.subIssues === 0) {
@@ -354,6 +387,28 @@ export function verdict(request, issue, takeable, home) {
     );
   }
   return { verdict: "pass" };
+}
+
+/**
+ * The check's verdict on `request` in a clone that holds the library's
+ * release package or not (`libraryClone`): /ship-spec and /ship-issues,
+ * whose commands live there, stop in any other clone, the Template's
+ * checkout among them, naming the library's clone to run them from (#1101).
+ * Any other request passes. It reads no issue.
+ *
+ * @param {Request} request
+ * @param {boolean} libraryClone
+ * @returns {Verdict}
+ */
+export function libraryOnlyVerdict(request, libraryClone) {
+  const commands = LIBRARY_COMMANDS[request.skill];
+  if (libraryClone || commands === undefined) return { verdict: "pass" };
+  const skill = `/${request.skill}`;
+  const live = commands.length === 1 ? "lives" : "live";
+  return block(
+    request.event,
+    `${skill} runs only from a clone of the library, phmilk/reforged-ts: this clone has no release/src/, where ${andList(commands)} ${live} (#1101, .claude/hooks/skill-target.mjs). Run ${skill} from the library's clone; it works a Template issue in the Template's checkout beside that clone.`,
+  );
 }
 
 /**
@@ -445,7 +500,7 @@ function handOverLine(skill) {
  * /implement-spec, the line that names the branch to create on the default
  * branch, /ship-branch and next-step, given the session's `branches` (`null`:
  * unread); for /grill-with-docs, /write-spec and /split-spec, the next-step
- * line; nothing for /ship-spec.
+ * line; nothing for /ship-spec and /ship-issues.
  *
  * @param {Request} request
  * @param {Branches | null} branches
@@ -747,6 +802,13 @@ export async function run(input, projectDir) {
   if (replaced.verdict === "block") return replaced.output;
   const request = requestOf(input);
   if (request === null) return null;
+  // Before any read: a clone without the library's release package stops
+  // /ship-spec and /ship-issues offline.
+  const libraryOnly = libraryOnlyVerdict(
+    request,
+    existsSync(join(projectDir, "release", "src")),
+  );
+  if (libraryOnly.verdict === "block") return libraryOnly.output;
   const branches = IMPLEMENTS.includes(request.skill)
     ? readBranches(
         typeof input.cwd === "string" && existsSync(input.cwd)
@@ -755,7 +817,7 @@ export async function run(input, projectDir) {
       )
     : null;
   const passing = passOutput(request, branches);
-  // /grill-with-docs and /write-spec name no issue to check.
+  // /grill-with-docs, /write-spec and /ship-issues name no issue to check.
   if (!ISSUE_CHECKED.includes(request.skill)) return passing;
   // A bare number or #n names an issue of this clone's repository; an
   // issue named in full is named in full again. With none, the skill runs.
